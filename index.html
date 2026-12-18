@@ -1,0 +1,207 @@
+<!DOCTYPE html>
+<html lang="id">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <meta name="theme-color" content="#0f766e" />
+  <meta name="mobile-web-app-capable" content="yes" />
+  <title>Resep Bar</title>
+  <style>
+    * { box-sizing: border-box; font-family: system-ui, -apple-system, sans-serif; }
+    body { margin: 0; background: #f1f5f9; color: #0f172a; padding: 16px; }
+    .wrap { max-width: 720px; margin: 0 auto; }
+    .card { background: #fff; border-radius: 14px; padding: 16px; margin-bottom: 14px; box-shadow: 0 2px 8px rgba(15,23,42,.06); }
+    h1 { margin: 0 0 6px; font-size: 20px; }
+    .muted { color: #475569; font-size: 14px; margin: 0 0 12px; }
+    label { display: block; font-weight: 600; margin: 12px 0 6px; font-size: 14px; }
+    input, select, textarea { width: 100%; font-size: 16px; padding: 11px 12px; border: 1px solid #cbd5e1; border-radius: 10px; background: #fff; }
+    textarea { min-height: 88px; resize: vertical; }
+    .chips { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 8px; }
+    .chip { border: 1px solid #0f766e; background: #f0fdfa; color: #0f766e; padding: 6px 12px; border-radius: 999px; font-size: 14px; cursor: pointer; }
+    .row { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 14px; }
+    button { font-size: 15px; padding: 11px 14px; border: 0; border-radius: 10px; cursor: pointer; font-weight: 600; }
+    .btn-primary { background: #0f766e; color: #fff; }
+    .btn-sec { background: #e2e8f0; color: #0f172a; }
+    .recipe { border-top: 1px solid #e2e8f0; padding-top: 12px; margin-top: 12px; }
+    .badge { display: inline-block; background: #ccfbf1; color: #115e59; padding: 3px 9px; border-radius: 999px; font-size: 12px; font-weight: 700; margin-right: 6px; }
+    pre { white-space: pre-wrap; background: #f8fafc; padding: 10px; border-radius: 8px; font-size: 14px; margin: 6px 0; }
+    .status { font-size: 13px; color: #0f766e; margin-top: 8px; min-height: 18px; }
+  </style>
+</head>
+<body>
+  <div class="wrap">
+    <div class="card">
+      <h1 id="pageHeading">Resep Bar</h1>
+      <p class="muted">Nama outlet tersimpan otomatis, judul halaman ikut nama resep, dan bisa kirim ke Google Sheets.</p>
+
+      <label for="sheetUrl">URL Web App Google Sheets (opsional)</label>
+      <input id="sheetUrl" type="url" placeholder="https://script.google.com/macros/s/.../exec" />
+
+      <form id="recipeForm">
+        <label for="outlet">Nama Outlet</label>
+        <input id="outlet" list="outletList" required placeholder="Contoh: c28 jasol" />
+        <datalist id="outletList"></datalist>
+        <div id="outletChips" class="chips"></div>
+
+        <label for="name">Nama Resep</label>
+        <input id="name" required placeholder="Contoh: Es Kopi Susu Gula Aren" />
+
+        <label for="category">Kategori</label>
+        <select id="category">
+          <option value="Kopi">Kopi</option>
+          <option value="Non-Kopi">Non-Kopi</option>
+          <option value="Teh / Matcha">Teh / Matcha</option>
+          <option value="Signature">Signature</option>
+        </select>
+
+        <label for="ingredients">Bahan-bahan</label>
+        <textarea id="ingredients" required placeholder="- 18g kopi&#10;- 120ml susu&#10;- 25ml gula aren"></textarea>
+
+        <label for="steps">Cara Pembuatan</label>
+        <textarea id="steps" required placeholder="1. Seduh espresso&#10;2. Tuang gula aren dan es&#10;3. Tambahkan susu"></textarea>
+
+        <div class="row">
+          <button type="submit" class="btn-primary">Simpan Resep</button>
+          <button type="button" id="exportBtn" class="btn-sec">Export JSON</button>
+        </div>
+        <div id="status" class="status"></div>
+      </form>
+    </div>
+
+    <div class="card">
+      <label for="filterOutlet">Filter Outlet</label>
+      <select id="filterOutlet"><option value="">Semua Outlet</option></select>
+      <div id="list"></div>
+    </div>
+  </div>
+
+  <script>
+    const KEY_RECIPES = "resep_bar_recipes_v1";
+    const KEY_OUTLETS = "resep_bar_outlets_v1";
+    const KEY_SHEET = "resep_bar_sheet_url_v1";
+
+    const $ = (id) => document.getElementById(id);
+    let recipes = JSON.parse(localStorage.getItem(KEY_RECIPES) || "[]");
+    let outlets = JSON.parse(localStorage.getItem(KEY_OUTLETS) || "[]");
+    $("sheetUrl").value = localStorage.getItem(KEY_SHEET) || "";
+
+    $("sheetUrl").addEventListener("change", (e) => {
+      localStorage.setItem(KEY_SHEET, e.target.value.trim());
+    });
+
+    function slug(text) {
+      return (text || "resep").toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-|-$/g, "");
+    }
+
+    function syncTitle(outlet, name) {
+      const label = [outlet, name].filter(Boolean).join(" - ");
+      document.title = label ? `${label} | Resep Bar` : "Resep Bar";
+      $("pageHeading").textContent = label ? `Resep Bar - ${label}` : "Resep Bar";
+    }
+
+    $("outlet").addEventListener("input", () => syncTitle($("outlet").value.trim(), $("name").value.trim()));
+    $("name").addEventListener("input", () => syncTitle($("outlet").value.trim(), $("name").value.trim()));
+
+    function renderOutlets() {
+      const currentFilter = $("filterOutlet").value;
+      $("outletList").innerHTML = outlets.map((o) => `<option value="${o.replace(/"/g, "&quot;")}"></option>`).join("");
+      $("outletChips").innerHTML = outlets.map((o) =>
+        `<button type="button" class="chip" data-outlet="${o.replace(/"/g, "&quot;")}">${o}</button>`
+      ).join("");
+      $("filterOutlet").innerHTML = `<option value="">Semua Outlet</option>` +
+        outlets.map((o) => `<option value="${o.replace(/"/g, "&quot;")}">${o}</option>`).join("");
+      $("filterOutlet").value = currentFilter;
+
+      document.querySelectorAll(".chip").forEach((btn) => {
+        btn.onclick = () => {
+          $("outlet").value = btn.dataset.outlet;
+          syncTitle($("outlet").value.trim(), $("name").value.trim());
+        };
+      });
+    }
+
+    function renderRecipes() {
+      const selected = $("filterOutlet").value;
+      const items = selected ? recipes.filter((r) => r.outlet === selected) : recipes;
+      $("list").innerHTML = items.length ? items.map((r) => `
+        <div class="recipe">
+          <span class="badge">${r.outlet}</span><span class="badge">${r.category}</span>
+          <strong>${r.name}</strong>
+          <pre>Bahan:\n${r.ingredients}\n\nCara:\n${r.steps}</pre>
+        </div>
+      `).join("") : `<p class="muted">Belum ada resep tersimpan.</p>`;
+    }
+
+    async function sendToSheet(url, item) {
+      if (!url) return;
+      await fetch(url, {
+        method: "POST",
+        mode: "no-cors",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify(item)
+      });
+    }
+
+    $("recipeForm").addEventListener("submit", async (e) => {
+      e.preventDefault();
+      const outlet = $("outlet").value.trim();
+      const name = $("name").value.trim();
+      const item = {
+        outlet,
+        name,
+        category: $("category").value,
+        ingredients: $("ingredients").value.trim(),
+        steps: $("steps").value.trim(),
+        createdAt: new Date().toISOString()
+      };
+
+      if (outlet && !outlets.some((o) => o.toLowerCase() === outlet.toLowerCase())) {
+        outlets.unshift(outlet);
+        localStorage.setItem(KEY_OUTLETS, JSON.stringify(outlets));
+      }
+
+      recipes.unshift(item);
+      localStorage.setItem(KEY_RECIPES, JSON.stringify(recipes));
+      syncTitle(outlet, name);
+      renderOutlets();
+      renderRecipes();
+
+      const sheetUrl = $("sheetUrl").value.trim();
+      localStorage.setItem(KEY_SHEET, sheetUrl);
+      if (sheetUrl) {
+        try {
+          await sendToSheet(sheetUrl, item);
+          $("status").textContent = "Tersimpan lokal & dikirim ke Google Sheets.";
+        } catch {
+          $("status").textContent = "Tersimpan lokal, gagal kirim ke Google Sheets.";
+        }
+      } else {
+        $("status").textContent = "Tersimpan di HP.";
+      }
+
+      $("name").value = "";
+      $("ingredients").value = "";
+      $("steps").value = "";
+    });
+
+    $("filterOutlet").addEventListener("change", renderRecipes);
+
+    $("exportBtn").addEventListener("click", () => {
+      const latest = recipes[0];
+      const fileName = latest
+        ? `resep-bar-${slug(latest.outlet)}-${slug(latest.name)}.json`
+        : "resep-bar.json";
+      const blob = new Blob([JSON.stringify({ outlets, recipes }, null, 2)], { type: "application/json" });
+      const url = URL.createObjectURL(blob);
+      const a = document.createElement("a");
+      a.href = url;
+      a.download = fileName;
+      a.click();
+      URL.revokeObjectURL(url);
+    });
+
+    renderOutlets();
+    renderRecipes();
+  </script>
+</body>
+</html>
